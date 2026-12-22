@@ -71,6 +71,8 @@ Para executar sem enviar e-mail em um uso programático, passe `Config(email_ena
 
 ## Arquivos de entrada
 
+As duas planilhas de `parceiros/` são as únicas versionadas no Git; as geradas pela rotina continuam ignoradas.
+
 Os cabeçalhos são comparados sem diferenciar maiúsculas, acentos e pontuação.
 
 `parceiros/marcas.xlsx` deve conter `Produto` e `Marca/Loja` (ou `MARCA`). É possível informar vários produtos na mesma célula, separados por vírgula ou ponto e vírgula.

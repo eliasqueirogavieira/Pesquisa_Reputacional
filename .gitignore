@@ -8,6 +8,9 @@ wheels/
 
 #inputs & outputs
 *.xls*
+# Bases de entrada: únicas planilhas versionadas.
+!/parceiros/marcas.xlsx
+!/parceiros/responsaveis.xlsx
 *.env
 logs/
 
