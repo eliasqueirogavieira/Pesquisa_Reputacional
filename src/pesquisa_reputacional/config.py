@@ -26,11 +26,11 @@ BRAZIL_TZ: tzinfo = _resolve_brazil_tz()
 
 
 class ConfigError(RuntimeError):
-    """Erro amigável exibido quando o `.env` está ausente ou inválido."""
+    """Erro amigável exibido quando a configuração está ausente ou inválida."""
 
 
 class Config(BaseSettings):
-    """Configurações da aplicação; segredos e endpoints vêm do `.env`."""
+    """Configurações da aplicação; endpoints e remetente vêm de `env/config.env`."""
 
     model_config = SettingsConfigDict(
         frozen=True,
@@ -44,7 +44,10 @@ class Config(BaseSettings):
     # Arquivos de entrada e saída. Os caminhos são relativos à pasta de execução.
     input_path: Path = Path("parceiros/marcas.xlsx")
     responsible_path: Path = Path("parceiros/responsaveis.xlsx")
+    # A pasta de saída só é usada com EMAIL_ENABLED=false; nos envios, as planilhas
+    # são temporárias.
     output_dir: Path = Path("Resultados")
+    log_dir: Path = Path("logs")
 
     # Controles da pesquisa no Bing. O limite e o período têm padrões locais
     # por serem escolhas operacionais, não credenciais.
@@ -58,8 +61,10 @@ class Config(BaseSettings):
     )
     timeout_seconds: float = Field(default=20.0, gt=0)
     retries: int = Field(default=2, ge=0)
+    # Proxy opcional para acessar o Bing. Vazio significa conexão direta.
+    news_proxy: str | None = Field(default=None, validation_alias="NEWS_PROXY")
 
-    # Valores de e-mail devem ser fornecidos pelo arquivo `.env` local quando
+    # Valores de e-mail devem ser fornecidos pelo arquivo de configuração quando
     # EMAIL_ENABLED=true. Use EMAIL_ENABLED=false para gerar relatórios sem SMTP.
     email_enabled: bool = True
     email_sender: str | None = Field(default=None, validation_alias="EMAIL_SENDER")
@@ -70,10 +75,12 @@ class Config(BaseSettings):
         default=None, validation_alias="SMTP_PORT", ge=1, le=65535
     )
 
-    @field_validator("email_sender", "smtp_host", "smtp_port", mode="before")
+    @field_validator(
+        "email_sender", "smtp_host", "smtp_port", "news_proxy", mode="before"
+    )
     @classmethod
     def _empty_string_to_none(cls, value: Any) -> Any:
-        """Converte strings vazias do `.env` para None em campos opcionais quando SMTP está desativado."""
+        """Converte strings vazias do arquivo de configuração para None em campos opcionais."""
         if isinstance(value, str) and not value.strip():
             return None
         return value
@@ -98,8 +105,14 @@ class Config(BaseSettings):
 
 
 def _env_search_paths() -> list[Path]:
-    """Retorna os caminhos padrão onde o arquivo `.env` é procurado."""
-    candidates = [PROJECT_ROOT / ".env", PROJECT_ROOT.parent / ".env", Path.cwd() / ".env"]
+    """Retorna os caminhos de configuração por prioridade: `env/config.env` e depois `.env`."""
+    candidates = [
+        PROJECT_ROOT / "env" / "config.env",
+        Path.cwd() / "env" / "config.env",
+        PROJECT_ROOT / ".env",
+        PROJECT_ROOT.parent / ".env",
+        Path.cwd() / ".env",
+    ]
     unique: list[Path] = []
     for candidate in candidates:
         resolved = candidate.resolve()
@@ -109,7 +122,7 @@ def _env_search_paths() -> list[Path]:
 
 
 def _find_env_file() -> Path | None:
-    """Encontra o primeiro arquivo `.env` existente nos caminhos padrão."""
+    """Encontra o primeiro arquivo de configuração existente nos caminhos padrão."""
     for candidate in _env_search_paths():
         if candidate.is_file():
             return candidate
@@ -142,21 +155,21 @@ def _format_validation_error(exc: ValidationError, env_file: Path | None) -> str
             if env_file is not None
             else ", ".join(str(path) for path in _env_search_paths())
         )
-        lines.append(f"- Arquivo .env não encontrado (verificado em: {checked}).")
+        lines.append(f"- Arquivo de configuração não encontrado (verificado em: {checked}).")
     else:
-        lines.append(f"- Arquivo .env lido: {env_file}")
+        lines.append(f"- Arquivo de configuração lido: {env_file}")
 
     if missing:
         lines.append(f"- Variáveis obrigatórias ausentes: {', '.join(missing)}.")
     if extra:
         lines.append(
-            f"- Variáveis não reconhecidas no .env: {', '.join(extra)} "
+            f"- Variáveis não reconhecidas no arquivo: {', '.join(extra)} "
             "(remova ou corrija o nome)."
         )
     if invalid:
         lines.append(f"- Variáveis com valor inválido: {'; '.join(invalid)}.")
 
-    lines.append("Crie ou ajuste o arquivo .env usando .env.example como modelo.")
+    lines.append("Crie ou ajuste env/config.env usando env/config.env.example como modelo.")
     return "\n".join(lines)
 
 

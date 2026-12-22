@@ -6,14 +6,18 @@ Aplicação Python que pesquisa marcas parceiras e termos relacionados à reputa
 
 ```text
 .
+├── rotina-principal.ipynb  # Ponto de entrada do job na plataforma
 ├── main.py
+├── env/
+│   └── config.env.example
 ├── parceiros/
 │   ├── marcas.xlsx
 │   └── responsaveis.xlsx
-├── Resultados/
+├── logs/            # Um arquivo por execução
+├── Resultados/      # Usada apenas com EMAIL_ENABLED=false
 ├── src/pesquisa_reputacional/
 │   ├── app.py       # Leitura, consultas, coleta, avaliação e envio
-│   ├── config.py    # Configurações e validação do .env
+│   ├── config.py    # Configurações e validação do env/config.env
 │   ├── email.py     # Envio SMTP
 │   ├── evaluator.py # Etapa modular de avaliação (Strategy)
 │   ├── model.py     # Modelo dos registros
@@ -36,7 +40,9 @@ Na raiz do projeto, instale com `uv sync` ou com `python3 -m pip install --user 
 
 ## Execução
 
-A execução usa `parceiros/marcas.xlsx` como entrada e grava os relatórios em `Resultados/`:
+Na plataforma, agende o notebook `rotina-principal.ipynb`. Ele instala as dependências que faltarem, confere os arquivos e executa a rotina sempre que é chamado; a frequência é definida no agendamento.
+
+Para executar fora do notebook:
 
 - Com uv: `uv run pesquisa-reputacional`
 - Com Python instalado: `python3 main.py`
@@ -45,16 +51,19 @@ A coleta é sequencial via RSS (`format=rss`), reutilizando uma sessão HTTP per
 
 ## Configuração
 
-As configurações de e-mail devem ser carregadas de `.env` na raiz do projeto ou na pasta pai. Use `.env.example` como modelo. As variáveis disponíveis são:
+Copie `env/config.env.example` para `env/config.env` e ajuste os valores. Se esse arquivo não existir, a aplicação procura um `.env` na raiz do projeto ou na pasta pai. As variáveis são:
 
-- `EMAIL_ENABLED` (opcional; padrão `true` no código, mas vem como `false` no `.env.example` para evitar envios acidentais em execuções locais)
-- `EMAIL_SENDER` (obrigatória apenas quando `EMAIL_ENABLED=true`)
-- `SMTP_HOST` (obrigatória apenas quando `EMAIL_ENABLED=true`)
-- `SMTP_PORT` (obrigatória apenas quando `EMAIL_ENABLED=true`)
-- `EMAIL_CC` (opcional; padrão vazio)
-- `EMAIL_SIGNATURE` (opcional; padrão vazio, usada ao final do corpo do e-mail)
+| Variável | Obrigatória | Descrição |
+|---|---|---|
+| `EMAIL_ENABLED` | Não (padrão `true`) | `true` envia os e-mails; `false` apenas salva as planilhas em `Resultados/` |
+| `SMTP_HOST` | Com envio ativo | Servidor SMTP |
+| `SMTP_PORT` | Com envio ativo | Porta SMTP |
+| `EMAIL_SENDER` | Com envio ativo | Endereço remetente |
+| `EMAIL_CC` | Não | Cópia dos e-mails de **todos** os produtos |
+| `EMAIL_SIGNATURE` | Não | Assinatura ao final do e-mail |
+| `NEWS_PROXY` | Não | Proxy para acessar o Bing; vazio significa conexão direta |
 
-Quando `EMAIL_ENABLED=false`, não é necessário configurar servidor SMTP: a execução gera alertas (`WARNING`) no log informando que o envio está desativado e salva todos os relatórios localmente. Quando `EMAIL_ENABLED=true`, os relatórios são todos salvos antes do início dos envios; falhas pontuais de SMTP são registradas no log sem interromper os demais produtos e resumidas ao final.
+O envio SMTP não usa autenticação nem TLS.
 
 As demais configurações ficam em `src/pesquisa_reputacional/config.py`, incluindo caminhos, limite de resultados, período, timeout, retries e atraso.
 
@@ -62,7 +71,9 @@ Para executar sem enviar e-mail em um uso programático, passe `Config(email_ena
 
 ## Arquivos de entrada
 
-`parceiros/marcas.xlsx` deve conter `MARCA` e `PRODUTO`. É possível informar vários produtos na mesma célula, separados por vírgula ou ponto e vírgula.
+Os cabeçalhos são comparados sem diferenciar maiúsculas, acentos e pontuação.
+
+`parceiros/marcas.xlsx` deve conter `Produto` e `Marca/Loja` (ou `MARCA`). É possível informar vários produtos na mesma célula, separados por vírgula ou ponto e vírgula.
 
 Cada marca é combinada com estes termos fixos:
 
@@ -75,7 +86,7 @@ Cada marca é combinada com estes termos fixos:
 - `fraude`
 - `Recuperação Judicial`
 
-`parceiros/responsaveis.xlsx` deve conter `PRODUTO`, `RESPONSAVEL` e `EMAIL`. A execução valida todos os produtos antes de pesquisar e falha se algum não tiver responsável cadastrado.
+`parceiros/responsaveis.xlsx` deve conter `Produto`, `Nome do responsável` (ou `RESPONSAVEL`) e `E-mail`. Se um produto tiver mais de uma linha, todos os contatos recebem o mesmo e-mail. Um produto sem responsável é registrado como erro e não é processado; os demais seguem normalmente e a execução termina com falha.
 
 ## Avaliação modular (Strategy)
 
@@ -88,11 +99,26 @@ Essa arquitetura permite plugar futuramente um avaliador baseado em IA passando 
 
 ## Saída
 
-É gerado um arquivo Excel por produto em `Resultados/`, com nomes como `pesquisa_bing_AFILIADOS_20261019_120000.xlsx` (evitando sobrescritas no mesmo segundo). O mesmo arquivo é anexado ao e-mail do responsável quando `email_enabled` está habilitado.
+É gerada uma planilha por produto, com nomes como `pesquisa_bing_AFILIADOS_20261019_120000.xlsx`, contendo somente notícias encontradas. Marcas sem notícias não aparecem.
 
-O relatório preserva as colunas `fonte`, `marca`, `produto`, `sufixo`, `consulta`, `título`, `resumo`, `origem`, `data_publicação`, `data_texto`, `link`, `data_coleta`, `status_http`, `status`, `erro`, `relevância` e `observação`. Consultas sem resultado, bloqueios e falhas permanecem registrados para auditoria.
+- Com `EMAIL_ENABLED=true`, as planilhas são criadas em uma pasta temporária, anexadas aos e-mails e eliminadas ao final, mesmo em caso de erro.
+- Com `EMAIL_ENABLED=false`, elas permanecem em `Resultados/` para conferência.
 
-Todas as referências de data e hora geradas pela aplicação (`data_publicação` convertida do RSS, `data_coleta` e o timestamp no nome do arquivo Excel) são padronizadas no fuso horário de Brasília (`America/Sao_Paulo`, com `tzdata` instalado automaticamente no Windows).
+Situações por produto:
+
+| Situação | Comportamento |
+|---|---|
+| Há notícias | E-mail com a planilha anexa |
+| Nenhuma notícia | E-mail avisando, sem anexo |
+| Parte das consultas falhou | E-mail informa que a pesquisa foi parcial |
+| Todas as consultas falharam | Nada é enviado e a execução termina com falha |
+| Falha no envio | Os demais produtos seguem e a execução termina com falha |
+
+Cada execução grava `logs/pesquisa_AAAAMMDD_HHMMSS.log` com início, término, consultas com falha e resultado dos envios.
+
+A planilha tem as colunas `fonte`, `marca`, `produto`, `sufixo`, `consulta`, `título`, `resumo`, `origem`, `data_publicação`, `data_texto`, `link`, `data_coleta`, `status_http`, `status`, `erro`, `relevância` e `observação`. Notícias sem data válida são desconsideradas, pois não há como comprovar que são dos últimos 30 dias.
+
+Todas as referências de data e hora geradas pela aplicação são padronizadas no fuso horário de Brasília (`America/Sao_Paulo`, com `tzdata` instalado automaticamente no Windows).
 
 ## Testes e CI
 
@@ -106,4 +132,4 @@ O repositório inclui o workflow `.github/workflows/ci.yml` para executar automa
 
 ## Observações
 
-O feed RSS do Bing News não é uma API pública comercial garantida e traz aviso de uso pessoal/não comercial em seu cabeçalho XML. Alterações de layout, CAPTCHA, limitação de requisições e políticas de rede podem afetar os resultados; respostas HTML ou de desafio retornadas com HTTP 200 são registradas como `status="blocked"`.
+O feed RSS do Bing News não é uma API pública comercial garantida e traz aviso de uso pessoal/não comercial em seu cabeçalho XML. Alterações de layout, CAPTCHA, limitação de requisições e políticas de rede podem afetar os resultados; respostas HTML ou de desafio retornadas com HTTP 200 são tratadas como falha e registradas no log como `blocked`.

@@ -1,12 +1,14 @@
 """Testes unitários do cliente e parser RSS do Bing News."""
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import httpx2 as httpx
 import pytest
 
+from pesquisa_reputacional.config import BRAZIL_TZ
 from pesquisa_reputacional.engines.bing import (
     BingNewsClient,
     parse_pub_date,
@@ -26,13 +28,16 @@ def _rss_feed(items_xml: str, namespace: str = "https://www.bing.com/news/search
     )
 
 
+# Data relativa: uma data fixa sairia da janela de pesquisa com o passar do tempo.
+RECENT = datetime.now(timezone.utc) - timedelta(days=2)
+
 BING_RSS = _rss_feed(
-    """
+    f"""
     <item>
       <title>Notícia de teste</title>
       <link>http://www.bing.com/news/apiclick.aspx?ref=FexRss&amp;url=https%3a%2f%2fexample.com%2fnews&amp;mkt=pt-br</link>
       <description>Resumo da notícia</description>
-      <pubDate>Tue, 01 Dec 2026 14:30:00 GMT</pubDate>
+      <pubDate>{format_datetime(RECENT)}</pubDate>
       <News:Source>Fonte de teste</News:Source>
     </item>
     """
@@ -101,7 +106,7 @@ class TestBingRssEngine:
         assert result[0].title == "Notícia de teste"
         assert result[0].summary == "Resumo da notícia"
         assert result[0].origin == "Fonte de teste"
-        assert result[0].publication_date == "2026-12-01"
+        assert result[0].publication_date == RECENT.astimezone(BRAZIL_TZ).date().isoformat()
         assert result[0].link == "https://example.com/news"
         assert MockHttpClient.instances[0].kwargs.get("trust_env") is False
         assert MockHttpClient.instances[0].closed is True
@@ -222,6 +227,36 @@ class TestBingRssEngine:
 
         assert len(articles) == 1
         assert articles[0].link == "https://example.com/recent"
+
+    def test_parser_drops_undated_articles_only_when_window_is_set(self) -> None:
+        xml_text = _rss_feed(
+            """
+            <item>
+              <title>Sem data</title>
+              <link>https://example.com/undated</link>
+            </item>
+            <item>
+              <title>Data ilegível</title>
+              <link>https://example.com/invalid</link>
+              <pubDate>ontem</pubDate>
+            </item>
+            """
+        )
+        reference = datetime(2026, 9, 10)
+
+        assert parse_rss_articles(xml_text, 10, reference, max_age_days=30) == []
+        assert len(parse_rss_articles(xml_text, 10, reference)) == 2
+
+    @pytest.mark.parametrize("proxy", [None, "http://proxy.example.com:80"])
+    def test_client_uses_configured_proxy(
+        self, monkeypatch: pytest.MonkeyPatch, proxy: str | None
+    ) -> None:
+        monkeypatch.setattr(httpx, "Client", MockHttpClient)
+
+        with BingNewsClient(limit=1, days=30, delay=0, timeout=1, retries=0, proxy=proxy):
+            pass
+
+        assert MockHttpClient.instances[0].kwargs["proxy"] == proxy
 
     def test_search_returns_no_results_when_rss_channel_has_no_items(
         self, monkeypatch: pytest.MonkeyPatch

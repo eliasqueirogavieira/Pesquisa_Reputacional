@@ -1,5 +1,6 @@
 """Testes unitários do fluxo principal, configuração, relatórios e e-mail."""
 
+import smtplib
 from pathlib import Path
 from unittest.mock import patch
 
@@ -190,6 +191,7 @@ def test_send_report_uses_responsible_cc_and_signature(tmp_path: Path) -> None:
     config = _make_config(email_signature="Equipe Reputacional")
 
     with patch("pesquisa_reputacional.email.smtplib.SMTP") as smtp_class:
+        smtp_class.return_value.__enter__.return_value.send_message.return_value = {}
         send_report(report, "AFILIADOS", "Ana Silva", "ana@example.com", config)
 
     smtp = smtp_class.return_value.__enter__.return_value
@@ -211,6 +213,7 @@ def test_send_report_omits_cc_and_signature_when_empty(tmp_path: Path) -> None:
     config = _make_config(email_cc="", email_signature="")
 
     with patch("pesquisa_reputacional.email.smtplib.SMTP") as smtp_class:
+        smtp_class.return_value.__enter__.return_value.send_message.return_value = {}
         send_report(report, "AFILIADOS", "Ana Silva", "ana@example.com", config)
 
     smtp = smtp_class.return_value.__enter__.return_value
@@ -228,6 +231,7 @@ def test_send_report_splits_multiple_recipients_and_deduplicates(tmp_path: Path)
     config = _make_config(email_cc="cc1@example.com, ANA@example.com; cc2@example.com")
 
     with patch("pesquisa_reputacional.email.smtplib.SMTP") as smtp_class:
+        smtp_class.return_value.__enter__.return_value.send_message.return_value = {}
         send_report(
             report,
             "AFILIADOS",
@@ -319,10 +323,10 @@ def test_load_config_reports_missing_env_file_and_vars(
         load_config(env_file=missing_env)
 
     message = str(exc_info.value)
-    assert "Arquivo .env não encontrado" in message
+    assert "Arquivo de configuração não encontrado" in message
     assert "EMAIL_SENDER" in message
     assert "SMTP_HOST" in message
-    assert ".env.example" in message
+    assert "env/config.env.example" in message
 
 
 def test_load_config_reports_unknown_env_var(
@@ -343,7 +347,7 @@ def test_load_config_reports_unknown_env_var(
         "EMAIL_CC=cc@example.com\n"
         "SMTP_HOST=smtp.example.com\n"
         "SMTP_PORT=2525\n"
-        "NEWS_PROXY=http://old-proxy:8080\n",
+        "SMTP_HOTS=smtp.example.com\n",
         encoding="utf-8",
     )
 
@@ -352,10 +356,13 @@ def test_load_config_reports_unknown_env_var(
 
     message = str(exc_info.value)
     assert "Variáveis não reconhecidas" in message
-    assert "news_proxy" in message.casefold()
+    assert "smtp_hots" in message.casefold()
 
 
-def test_main_exits_with_friendly_message_when_config_fails() -> None:
+def test_main_exits_with_friendly_message_when_config_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
     with patch(
         "pesquisa_reputacional.app.load_config",
         side_effect=ConfigError("Arquivo .env não encontrado."),
@@ -365,3 +372,93 @@ def test_main_exits_with_friendly_message_when_config_fails() -> None:
 
     assert "Erro de configuração:" in str(exc_info.value)
     assert "Arquivo .env não encontrado." in str(exc_info.value)
+    log_file = next((tmp_path / "logs").glob("pesquisa_*.log"))
+    assert "Erro de configuração:" in log_file.read_text(encoding="utf-8")
+
+
+def test_readers_accept_headers_from_the_business_request(tmp_path: Path) -> None:
+    marcas = tmp_path / "marcas.xlsx"
+    responsaveis = tmp_path / "responsaveis.xlsx"
+    _write_xlsx(marcas, ["Produto", "Marca/Loja"], [["Afiliados", "Loja X"]])
+    _write_xlsx(
+        responsaveis,
+        ["Produto", "Nome do responsável", "E-mail"],
+        [["Afiliados", "Ana", "ana@example.com"]],
+    )
+
+    assert read_brand_products(marcas) == {"LOJA X": ["AFILIADOS"]}
+    assert read_responsibles(responsaveis) == {"AFILIADOS": ("Ana", "ana@example.com")}
+
+
+def test_reader_reports_missing_columns(tmp_path: Path) -> None:
+    marcas = tmp_path / "marcas.xlsx"
+    _write_xlsx(marcas, ["Produto", "Outra"], [["Afiliados", "Loja X"]])
+
+    with pytest.raises(ValueError, match="MARCA"):
+        read_brand_products(marcas)
+
+
+def test_read_responsibles_merges_contacts_of_the_same_product(tmp_path: Path) -> None:
+    input_path = tmp_path / "responsaveis.xlsx"
+    _write_xlsx(
+        input_path,
+        ["PRODUTO", "RESPONSAVEL", "EMAIL"],
+        [
+            ["E2E", "Ana", "ana@example.com"],
+            ["e2e", "Bruno", "bruno@example.com; ANA@example.com"],
+        ],
+    )
+
+    assert read_responsibles(input_path) == {
+        "E2E": ("Ana, Bruno", "ana@example.com; bruno@example.com")
+    }
+
+
+def test_send_report_without_news_has_no_attachment_and_warns_partial_search() -> None:
+    with patch("pesquisa_reputacional.email.smtplib.SMTP") as smtp_class:
+        smtp = smtp_class.return_value.__enter__.return_value
+        smtp.send_message.return_value = {}
+        send_report(
+            None,
+            "AFILIADOS",
+            "Ana",
+            "ana@example.com",
+            _make_config(),
+            failed_queries=2,
+            total_queries=8,
+        )
+
+    message = smtp.send_message.call_args.args[0]
+    assert list(message.iter_attachments()) == []
+    body = message.get_body(preferencelist=("plain",)).get_content()
+    assert "não foram encontradas notícias" in body
+    assert "2 de 8 consultas" in body
+
+
+def test_send_report_fails_when_server_refuses_a_recipient() -> None:
+    with patch("pesquisa_reputacional.email.smtplib.SMTP") as smtp_class:
+        smtp = smtp_class.return_value.__enter__.return_value
+        smtp.send_message.return_value = {"cc@example.com": (550, b"unknown")}
+        with pytest.raises(smtplib.SMTPRecipientsRefused):
+            send_report(None, "AFILIADOS", "Ana", "ana@example.com", _make_config())
+
+
+def test_load_config_prefers_env_config_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for var in ("SMTP_HOST", "SMTP_PORT", "EMAIL_ENABLED", "NEWS_PROXY"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr("pesquisa_reputacional.config.PROJECT_ROOT", tmp_path)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text("EMAIL_ENABLED=false\nSMTP_HOST=antigo\n", encoding="utf-8")
+    (tmp_path / "env").mkdir()
+    (tmp_path / "env" / "config.env").write_text(
+        "EMAIL_ENABLED=false\nSMTP_HOST=smtp.bb.com.br\nSMTP_PORT=25\nNEWS_PROXY=\n",
+        encoding="utf-8",
+    )
+
+    cfg = load_config()
+
+    assert cfg.smtp_host == "smtp.bb.com.br"
+    assert cfg.smtp_port == 25
+    assert cfg.news_proxy is None

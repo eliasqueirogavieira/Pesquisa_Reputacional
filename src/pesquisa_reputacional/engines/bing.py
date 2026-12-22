@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import random
 import time
 import xml.etree.ElementTree as ET
@@ -14,6 +15,8 @@ import httpx2 as httpx
 
 from ..config import BRAZIL_TZ
 from ..model import NewsRecord
+
+LOGGER = logging.getLogger(__name__)
 
 SOURCE_NAME = "bing"
 
@@ -79,7 +82,11 @@ def parse_rss_articles(
     reference: datetime,
     max_age_days: int | None = None,
 ) -> list[NewsRecord]:
-    """Interpreta o feed RSS do Bing News, filtra pela janela de dias e remove duplicatas."""
+    """Interpreta o feed RSS do Bing News, filtra pela janela de dias e remove duplicatas.
+
+    Com janela definida, notícias sem data válida são desconsideradas, pois não há como
+    comprovar que pertencem ao período.
+    """
     root = ET.fromstring(xml_text)
     if not (root.tag == "rss" or root.tag.endswith("}rss")):
         raise ET.ParseError("Resposta não é um feed RSS válido")
@@ -101,7 +108,10 @@ def parse_rss_articles(
 
         pub_text = (item.findtext("pubDate") or "").strip() or None
         pub_date = parse_pub_date(pub_text)
-        if cutoff_date is not None and pub_date is not None:
+        if cutoff_date is not None:
+            if pub_date is None:
+                LOGGER.info("Notícia sem data válida desconsiderada: %s", link)
+                continue
             if date.fromisoformat(pub_date) < cutoff_date:
                 continue
 
@@ -135,12 +145,14 @@ class BingNewsClient:
         delay: float,
         timeout: float,
         retries: int,
+        proxy: str | None = None,
     ) -> None:
         self.limit = limit
         self.days = days
         self.delay = delay
         self.timeout = timeout
         self.retries = retries
+        self.proxy = proxy
         self._last_request: float | None = None
         self._http_client: httpx.Client | None = None
 
@@ -235,8 +247,13 @@ class BingNewsClient:
         return self._http_client
 
     def _client(self) -> httpx.Client:
-        """Cria um cliente HTTP para requisições diretas."""
-        return httpx.Client(timeout=self.timeout, follow_redirects=True, trust_env=False)
+        """Cria um cliente HTTP direto ou, quando configurado, via proxy."""
+        return httpx.Client(
+            timeout=self.timeout,
+            follow_redirects=True,
+            trust_env=False,
+            proxy=self.proxy,
+        )
 
     def _wait(self) -> None:
         """Aplica o atraso configurado entre as requisições."""

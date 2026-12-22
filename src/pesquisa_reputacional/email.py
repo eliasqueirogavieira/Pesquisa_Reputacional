@@ -11,6 +11,8 @@ from .config import Config
 
 LOGGER = logging.getLogger(__name__)
 
+SMTP_TIMEOUT_SECONDS = 60
+
 
 def _parse_addresses(raw: str | None) -> list[str]:
     """Separa endereços por vírgula ou ponto e vírgula, removendo vazios e duplicatas."""
@@ -42,28 +44,49 @@ def _merge_recipients(*groups: list[str]) -> list[str]:
     return recipients
 
 
-def _build_body(responsible_name: str, signature: str) -> str:
-    """Monta o corpo do e-mail com assinatura opcional configurada."""
+def _build_body(
+    responsible_name: str,
+    signature: str,
+    *,
+    has_report: bool,
+    failed_queries: int,
+    total_queries: int,
+) -> str:
+    """Monta o corpo do e-mail conforme haja ou não notícias e falhas de consulta."""
     cleaned_signature = signature.strip()
     closing = f"Atenciosamente,\n{cleaned_signature}\n" if cleaned_signature else "Atenciosamente,\n"
-    return (
-        f"Prezados,\n\n"
-        f"Segue a apuração mensal de marcas sob responsabilidade de {responsible_name},\n"
-        f"referente ao período analisado.\n\n"
-        f"Solicitamos que avalie se alguma das notícias identificadas tem relevância para\n"
-        f"seu negócio.\n\n"
-        f"{closing}"
-    )
+    if has_report:
+        content = (
+            f"Segue a apuração mensal de marcas sob responsabilidade de {responsible_name},\n"
+            f"referente ao período analisado.\n\n"
+            f"Solicitamos que avalie se alguma das notícias identificadas tem relevância para\n"
+            f"seu negócio.\n\n"
+        )
+    else:
+        content = (
+            f"Na apuração mensal de marcas sob responsabilidade de {responsible_name},\n"
+            f"não foram encontradas notícias no período analisado. Por isso, esta mensagem\n"
+            f"não tem planilha anexa.\n\n"
+        )
+    if failed_queries:
+        content += (
+            f"Atenção: a pesquisa foi parcial. {failed_queries} de {total_queries} consultas não\n"
+            f"puderam ser concluídas, e pode haver notícias não listadas.\n\n"
+        )
+    return f"Prezados,\n\n{content}{closing}"
 
 
 def send_report(
-    report_path: Path,
+    report_path: Path | None,
     product: str,
     responsible_name: str,
     responsible_email: str,
     config: Config,
+    *,
+    failed_queries: int = 0,
+    total_queries: int = 0,
 ) -> None:
-    """Envia o relatório de um produto ao respectivo responsável."""
+    """Envia o relatório de um produto ao responsável, ou um aviso quando não há notícias."""
     if not config.email_sender or not config.smtp_host or config.smtp_port is None:
         raise ValueError(
             "Configuração SMTP incompleta para envio de e-mail "
@@ -81,18 +104,34 @@ def send_report(
     message["To"] = ", ".join(to_addresses)
     if cc_addresses:
         message["Cc"] = ", ".join(cc_addresses)
-    message.set_content(_build_body(responsible_name, config.email_signature))
-    message.add_attachment(
-        report_path.read_bytes(),
-        maintype="application",
-        subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        filename=report_path.name,
+    message.set_content(
+        _build_body(
+            responsible_name,
+            config.email_signature,
+            has_report=report_path is not None,
+            failed_queries=failed_queries,
+            total_queries=total_queries,
+        )
     )
+    if report_path is not None:
+        message.add_attachment(
+            report_path.read_bytes(),
+            maintype="application",
+            subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            filename=report_path.name,
+        )
 
     recipients = _merge_recipients(to_addresses, cc_addresses)
     try:
-        with smtplib.SMTP(host=config.smtp_host, port=config.smtp_port) as smtp:
-            smtp.send_message(message, from_addr=config.email_sender, to_addrs=recipients)
+        with smtplib.SMTP(
+            host=config.smtp_host, port=config.smtp_port, timeout=SMTP_TIMEOUT_SECONDS
+        ) as smtp:
+            refused = smtp.send_message(
+                message, from_addr=config.email_sender, to_addrs=recipients
+            )
+        # O servidor pode aceitar só parte dos destinatários sem gerar exceção.
+        if refused:
+            raise smtplib.SMTPRecipientsRefused(refused)
     except (smtplib.SMTPException, OSError) as exc:
         LOGGER.error(
             "Falha ao enviar e-mail do produto %s via %s:%d: %s",

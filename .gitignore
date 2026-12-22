@@ -9,6 +9,10 @@ wheels/
 #inputs & outputs
 *.xls*
 *.env
+logs/
+
+# Jupyter
+.ipynb_checkpoints/
 
 # Virtual environments
 .venv
