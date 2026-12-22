@@ -9,7 +9,6 @@ from typing import Protocol
 from .model import NewsRecord
 
 _NON_ALNUM_PATTERN = re.compile(r"[^\w\s]", re.UNICODE)
-_WHITESPACE_PATTERN = re.compile(r"\s+")
 
 
 class RecordEvaluator(Protocol):
@@ -19,14 +18,33 @@ class RecordEvaluator(Protocol):
         """Avalia os registros coletados e retorna a lista classificada e ordenada."""
 
 
-def _normalize_text(value: str) -> str:
-    """Remove acentos, pontuação e diferenças de caixa para comparação textual."""
+def _words(value: str) -> list[str]:
+    """Separa o texto em palavras sem acentos nem pontuação, preservando a caixa."""
     decomposed = unicodedata.normalize("NFKD", value)
     without_accents = "".join(
         char for char in decomposed if not unicodedata.combining(char)
     )
-    cleaned = _NON_ALNUM_PATTERN.sub(" ", without_accents.casefold())
-    return _WHITESPACE_PATTERN.sub(" ", cleaned).strip()
+    return _NON_ALNUM_PATTERN.sub(" ", without_accents).split()
+
+
+def _mentions_brand(brand: str, text: str) -> bool:
+    """Indica se o texto cita a marca como nome próprio.
+
+    Trechos só em minúsculas não contam: distinguem a marca "Americanas" do adjetivo em
+    "eleições americanas" ou "tropas norte-americanas".
+    """
+    brand_words = [word.casefold() for word in _words(brand)]
+    if not brand_words:
+        return False
+    text_words = _words(text)
+    size = len(brand_words)
+    for start in range(len(text_words) - size + 1):
+        candidate = text_words[start : start + size]
+        if [word.casefold() for word in candidate] == brand_words and any(
+            char.isupper() or char.isdigit() for char in "".join(candidate)
+        ):
+            return True
+    return False
 
 
 def _relevance_rank(record: NewsRecord) -> int:
@@ -49,15 +67,10 @@ class BrandMentionEvaluator:
                 evaluated.append(record)
                 continue
 
-            norm_brand = _normalize_text(record.brand or "")
-            norm_title = _normalize_text(record.title or "")
-            norm_summary = _normalize_text(record.summary or "")
-
-            mentioned = bool(norm_brand) and (
-                f" {norm_brand} " in f" {norm_title} "
-                or f" {norm_brand} " in f" {norm_summary} "
-            )
-            if mentioned:
+            brand = record.brand or ""
+            if _mentions_brand(brand, record.title or "") or _mentions_brand(
+                brand, record.summary or ""
+            ):
                 evaluated.append(
                     record.model_copy(update={
                         "relevance": "alta",

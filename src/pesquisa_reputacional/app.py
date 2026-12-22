@@ -21,7 +21,7 @@ from .email import _merge_recipients, _parse_addresses, send_report
 from .engines.bing import BingNewsClient
 from .evaluator import BrandMentionEvaluator, RecordEvaluator
 from .model import NewsRecord
-from .reports import save_product_results
+from .reports import needs_review, save_product_results
 
 LOGGER = logging.getLogger(__name__)
 
@@ -288,6 +288,23 @@ def _brands_by_product(brand_products: dict[str, list[str]]) -> dict[str, set[st
     return result
 
 
+def _merge_repeated_news(records: list[NewsRecord]) -> list[NewsRecord]:
+    """Mantém uma linha por marca e notícia, reunindo os termos e consultas que a acharam."""
+    merged: dict[tuple[str | None, str | None], NewsRecord] = {}
+    # O resumo varia entre consultas; prevalece a versão em que a marca foi citada.
+    for record in sorted(records, key=needs_review):
+        key = (record.brand, record.link)
+        previous = merged.get(key)
+        if previous is None:
+            merged[key] = record
+        else:
+            merged[key] = previous.model_copy(update={
+                "suffix": f"{previous.suffix}, {record.suffix}",
+                "query": f"{previous.query} | {record.query}",
+            })
+    return list(merged.values())
+
+
 def _run(config: Config, evaluator: RecordEvaluator) -> None:
     """Pesquisa as marcas, gera uma planilha por produto e envia aos responsáveis.
 
@@ -342,20 +359,21 @@ def _run(config: Config, evaluator: RecordEvaluator) -> None:
                     total_queries,
                 )
 
-            news = [
+            news = _merge_repeated_news([
                 record.model_copy(update={"product": product})
                 for record in product_records
                 if record.status == "success"
-            ]
+            ])
             report_path: Path | None = None
             if news:
                 report_path = save_product_results(news, report_dir, product)
                 news_count += len(news)
                 reports_saved += 1
                 LOGGER.info(
-                    "Relatório do produto %s com %d notícia(s): %s",
+                    "Relatório do produto %s com %d notícia(s), sendo %d para revisar: %s",
                     product,
                     len(news),
+                    sum(map(needs_review, news)),
                     report_path,
                 )
             else:

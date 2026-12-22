@@ -92,14 +92,21 @@ Cada marca é combinada com estes termos fixos:
 
 Antes da geração das planilhas, os registros passam por uma etapa de avaliação definida pelo protocolo `RecordEvaluator` em `src/pesquisa_reputacional/evaluator.py`. A estratégia padrão (`BrandMentionEvaluator`) verifica se a marca aparece no título ou no resumo sem descartar nenhum registro:
 
-- `relevância = "alta"` quando a marca é encontrada no título ou resumo;
-- `relevância = "revisar"` quando não é encontrada (ex.: resultados tangenciais), mantendo o registro para auditoria e ordenando os mais relevantes no topo.
+- `relevância = "alta"` quando a marca é encontrada no título ou resumo, escrita como nome próprio (com maiúscula ou número). Trechos só em minúsculas não contam, para não confundir a marca "Americanas" com "eleições americanas";
+- `relevância = "revisar"` quando não é encontrada (ex.: resultados tangenciais), mantendo o registro na aba `Revisar` da planilha.
 
 Essa arquitetura permite plugar futuramente um avaliador baseado em IA passando uma implementação customizada para `main(evaluator=...)` sem alterar o restante do fluxo.
 
 ## Saída
 
-É gerada uma planilha por produto, com nomes como `pesquisa_bing_AFILIADOS_20261019_120000.xlsx`, contendo somente notícias encontradas. Marcas sem notícias não aparecem.
+É gerada uma planilha por produto, com nomes como `pesquisa_bing_AFILIADOS_20261019_120000.xlsx`, contendo somente notícias encontradas. Marcas sem notícias não aparecem. As notícias ficam em duas abas:
+
+- `Notícias`: citam a marca no título ou no resumo (`relevância = "alta"`);
+- `Revisar`: as demais, que podem não ter relação com a marca (`relevância = "revisar"`).
+
+Há uma linha por notícia de cada marca. Quando vários termos encontram a mesma notícia, eles aparecem juntos em `sufixo` (ex.: `fraude, investigada`).
+
+O destino das planilhas depende da configuração:
 
 - Com `EMAIL_ENABLED=true`, as planilhas são criadas em uma pasta temporária, anexadas aos e-mails e eliminadas ao final, mesmo em caso de erro.
 - Com `EMAIL_ENABLED=false`, elas permanecem em `Resultados/` para conferência.

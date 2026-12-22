@@ -8,6 +8,7 @@ import pytest
 from openpyxl import Workbook, load_workbook
 
 from pesquisa_reputacional.app import (
+    _merge_repeated_news,
     collect,
     main,
     make_queries,
@@ -17,7 +18,12 @@ from pesquisa_reputacional.app import (
 from pesquisa_reputacional.config import Config, ConfigError, load_config
 from pesquisa_reputacional.email import send_report
 from pesquisa_reputacional.model import NewsRecord
-from pesquisa_reputacional.reports import REPORT_COLUMNS, save_product_results
+from pesquisa_reputacional.reports import (
+    NEWS_SHEET,
+    REPORT_COLUMNS,
+    REVIEW_SHEET,
+    save_product_results,
+)
 
 
 class FakeBing:
@@ -200,6 +206,7 @@ def test_send_report_uses_responsible_cc_and_signature(tmp_path: Path) -> None:
     assert message["Cc"] == "cc@example.com"
     body = message.get_body(preferencelist=("plain",)).get_content()
     assert "Equipe Reputacional" in body
+    assert 'A aba "Notícias"' in body and 'A aba "Revisar"' in body
     assert smtp.send_message.call_args.kwargs["to_addrs"] == [
         "ana@example.com",
         "cc@example.com",
@@ -462,3 +469,45 @@ def test_load_config_prefers_env_config_file(
     assert cfg.smtp_host == "smtp.bb.com.br"
     assert cfg.smtp_port == 25
     assert cfg.news_proxy is None
+
+
+def test_save_product_results_separates_news_from_review(tmp_path: Path) -> None:
+    records = [
+        NewsRecord(title="Cita a marca", relevance="alta"),
+        NewsRecord(title="Sem relação", relevance="revisar"),
+        NewsRecord(title="Avaliador sem classificação"),
+    ]
+
+    workbook = load_workbook(save_product_results(records, tmp_path, "P1"))
+
+    assert workbook.sheetnames == [NEWS_SHEET, REVIEW_SHEET]
+    title = REPORT_COLUMNS.index("título")
+    titles = {
+        sheet.title: [row[title] for row in sheet.iter_rows(min_row=2, values_only=True)]
+        for sheet in workbook
+    }
+    assert titles == {
+        NEWS_SHEET: ["Cita a marca", "Avaliador sem classificação"],
+        REVIEW_SHEET: ["Sem relação"],
+    }
+
+
+def test_merge_repeated_news_keeps_one_row_per_brand_and_link() -> None:
+    def news(brand: str, term: str, link: str, relevance: str) -> NewsRecord:
+        return NewsRecord(
+            brand=brand, suffix=term, query=f"{brand} {term}", link=link, relevance=relevance
+        )
+
+    merged = _merge_repeated_news([
+        news("A", "fraude", "https://e.com/1", "revisar"),
+        news("A", "investigada", "https://e.com/1", "alta"),
+        news("A", "fraude", "https://e.com/2", "revisar"),
+        news("B", "fraude", "https://e.com/1", "alta"),
+    ])
+
+    assert [(r.brand, r.link, r.suffix, r.relevance) for r in merged] == [
+        ("A", "https://e.com/1", "investigada, fraude", "alta"),
+        ("B", "https://e.com/1", "fraude", "alta"),
+        ("A", "https://e.com/2", "fraude", "revisar"),
+    ]
+    assert merged[0].query == "A investigada | A fraude"

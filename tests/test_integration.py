@@ -87,7 +87,9 @@ def test_main_end_to_end_saves_evaluated_excel_without_sending_email(
 
     headers = list(rows[0])
     assert headers[-2:] == ["relevância", "observação"]
-    assert len(rows) == 9  # 1 header + 8 queries
+    # As 8 consultas acham a mesma notícia: cabeçalho e uma linha com todos os termos.
+    assert len(rows) == 2
+    assert len(rows[1][headers.index("sufixo")].split(", ")) == 8
     assert rows[1][headers.index("origem")] == "Portal Teste"
     assert rows[1][headers.index("relevância")] == "alta"
 

@@ -16,6 +16,13 @@ from .model import NewsRecord
 REPORT_COLUMNS: tuple[str, ...] = tuple(
     field.alias or name for name, field in NewsRecord.model_fields.items()
 )
+NEWS_SHEET = "Notícias"
+REVIEW_SHEET = "Revisar"
+
+
+def needs_review(record: NewsRecord) -> bool:
+    """Indica se a notícia vai para a aba de revisão, por não citar a marca."""
+    return record.relevance == "revisar"
 
 
 def _unique_destination(output_dir: Path, safe_product: str, timestamp: str) -> Path:
@@ -40,22 +47,8 @@ def _autofit_columns(worksheet: Worksheet) -> None:
         worksheet.column_dimensions[get_column_letter(col_idx)].width = width
 
 
-def save_product_results(
-    records: list[NewsRecord], output_dir: Path, product: str
-) -> Path:
-    """Salva o relatório de um produto em formato Excel usando openpyxl."""
-    output_dir.mkdir(parents=True, exist_ok=True)
-    timestamp = datetime.now(BRAZIL_TZ).strftime("%Y%m%d_%H%M%S")
-    safe_product = "".join(
-        character if character.isalnum() or character in "-_" else "_"
-        for character in product
-    ).strip("_") or "produto"
-    destination = _unique_destination(output_dir, safe_product, timestamp)
-
-    workbook = Workbook()
-    worksheet = workbook.active
-    worksheet.title = "Resultados"
-
+def _fill_sheet(worksheet: Worksheet, records: list[NewsRecord]) -> None:
+    """Escreve o cabeçalho e os registros em uma aba, com filtro e larguras ajustadas."""
     worksheet.append(list(REPORT_COLUMNS))
     header_font = Font(bold=True)
     for cell in worksheet[1]:
@@ -66,9 +59,30 @@ def save_product_results(
         worksheet.append([dumped.get(column) for column in REPORT_COLUMNS])
 
     worksheet.freeze_panes = "A2"
-    if worksheet.dimensions:
-        worksheet.auto_filter.ref = worksheet.dimensions
+    worksheet.auto_filter.ref = worksheet.dimensions
     _autofit_columns(worksheet)
+
+
+def save_product_results(
+    records: list[NewsRecord], output_dir: Path, product: str
+) -> Path:
+    """Salva o relatório de um produto em Excel, separando o que cita a marca do restante."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now(BRAZIL_TZ).strftime("%Y%m%d_%H%M%S")
+    safe_product = "".join(
+        character if character.isalnum() or character in "-_" else "_"
+        for character in product
+    ).strip("_") or "produto"
+    destination = _unique_destination(output_dir, safe_product, timestamp)
+
+    workbook = Workbook()
+    news_sheet = workbook.active
+    news_sheet.title = NEWS_SHEET
+    _fill_sheet(news_sheet, [record for record in records if not needs_review(record)])
+    _fill_sheet(
+        workbook.create_sheet(REVIEW_SHEET),
+        [record for record in records if needs_review(record)],
+    )
 
     workbook.save(destination)
     return destination

@@ -8,6 +8,7 @@ from email.message import EmailMessage
 from pathlib import Path
 
 from .config import Config
+from .reports import NEWS_SHEET, REVIEW_SHEET
 
 LOGGER = logging.getLogger(__name__)
 
@@ -59,6 +60,8 @@ def _build_body(
         content = (
             f"Segue a apuração mensal de marcas sob responsabilidade de {responsible_name},\n"
             f"referente ao período analisado.\n\n"
+            f'A aba "{NEWS_SHEET}" traz os resultados que citam a marca no título ou no resumo.\n'
+            f'A aba "{REVIEW_SHEET}" traz os demais, que podem não ter relação com a marca.\n\n'
             f"Solicitamos que avalie se alguma das notícias identificadas tem relevância para\n"
             f"seu negócio.\n\n"
         )
