@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 import httpx2 as httpx
 
 from ..config import BRAZIL_TZ
+from ..language import is_foreign
 from ..model import NewsRecord
 
 LOGGER = logging.getLogger(__name__)
@@ -81,11 +82,13 @@ def parse_rss_articles(
     limit: int,
     reference: datetime,
     max_age_days: int | None = None,
+    foreign_links: set[str] | None = None,
 ) -> list[NewsRecord]:
-    """Interpreta o feed RSS do Bing News, filtra pela janela de dias e remove duplicatas.
+    """Interpreta o feed RSS do Bing News, filtra por data e idioma e remove duplicatas.
 
     Com janela definida, notícias sem data válida são desconsideradas, pois não há como
-    comprovar que pertencem ao período.
+    comprovar que pertencem ao período. Notícias em outros idiomas também são
+    desconsideradas, e seus links são acrescentados a `foreign_links`.
     """
     root = ET.fromstring(xml_text)
     if not (root.tag == "rss" or root.tag.endswith("}rss")):
@@ -116,6 +119,10 @@ def parse_rss_articles(
                 continue
 
         summary = (item.findtext("description") or "").strip() or None
+        if is_foreign(f"{title} {summary or ''}"):
+            if foreign_links is not None:
+                foreign_links.add(link)
+            continue
         origin = _extract_source(item)
         results.append(
             NewsRecord.model_validate({
@@ -153,6 +160,8 @@ class BingNewsClient:
         self.timeout = timeout
         self.retries = retries
         self.proxy = proxy
+        # Links distintos descartados por idioma, para o resumo da execução.
+        self.foreign_links: set[str] = set()
         self._last_request: float | None = None
         self._http_client: httpx.Client | None = None
 
@@ -192,7 +201,11 @@ class BingNewsClient:
         content_type = response.headers.get("content-type", "")
         try:
             articles = parse_rss_articles(
-                response.text, self.limit, collected, max_age_days=self.days
+                response.text,
+                self.limit,
+                collected,
+                max_age_days=self.days,
+                foreign_links=self.foreign_links,
             )
         except ET.ParseError as exc:
             if _is_blocked_payload(response.text, content_type):

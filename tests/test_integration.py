@@ -252,6 +252,7 @@ def test_each_responsible_gets_only_own_brands_with_news(
     assert sent["caio@e.com"]["brands"] == set()
     assert "não foram encontradas notícias" in str(sent["caio@e.com"]["body"])
     assert "Início da execução" in log
+    assert "0 notícia(s) em outros idiomas desconsiderada(s)" in log
     assert "Término da execução com sucesso" in log
     assert "E-mail do produto P1 enviado" in log
     assert "Arquivos temporários eliminados" in log

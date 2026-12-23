@@ -20,6 +20,7 @@ Aplicação Python que pesquisa marcas parceiras e termos relacionados à reputa
 │   ├── config.py    # Configurações e validação do env/config.env
 │   ├── email.py     # Envio SMTP
 │   ├── evaluator.py # Etapa modular de avaliação (Strategy)
+│   ├── language.py  # Descarte de notícias em outros idiomas
 │   ├── model.py     # Modelo dos registros
 │   ├── reports.py   # Relatórios Excel por produto (openpyxl)
 │   └── engines/
@@ -40,7 +41,7 @@ Na raiz do projeto, instale com `uv sync` ou com `python3 -m pip install --user 
 
 ## Execução
 
-Na plataforma, agende o notebook `rotina-principal.ipynb`. Ele instala as dependências que faltarem, confere os arquivos e executa a rotina sempre que é chamado; a frequência é definida no agendamento.
+Na plataforma, agende o notebook `rotina-principal.ipynb`. Ele instala as dependências que faltarem, confere os arquivos e executa a rotina sempre que é chamado; a frequência é definida no agendamento (dia primeiro de cada mês). A pesquisa cobre sempre os 30 dias anteriores à execução.
 
 Para executar fora do notebook:
 
@@ -59,7 +60,7 @@ Copie `env/config.env.example` para `env/config.env` e ajuste os valores. Se ess
 | `SMTP_HOST` | Com envio ativo | Servidor SMTP |
 | `SMTP_PORT` | Com envio ativo | Porta SMTP |
 | `EMAIL_SENDER` | Com envio ativo | Endereço remetente |
-| `EMAIL_CC` | Não | Cópia dos e-mails de **todos** os produtos |
+| `EMAIL_CC` | Não | Cópia dos e-mails de **todos** os produtos; separe os endereços por vírgula |
 | `EMAIL_SIGNATURE` | Não | Assinatura ao final do e-mail |
 | `NEWS_PROXY` | Não | Proxy para acessar o Bing; vazio significa conexão direta |
 
@@ -126,6 +127,10 @@ Situações por produto:
 Cada execução grava `logs/pesquisa_AAAAMMDD_HHMMSS.log` com início, término, consultas com falha e resultado dos envios.
 
 A planilha tem as colunas `fonte`, `marca`, `produto`, `sufixo`, `consulta`, `título`, `resumo`, `origem`, `data_publicação`, `data_texto`, `link`, `data_coleta`, `status_http`, `status`, `erro`, `relevância` e `observação`. Notícias sem data válida são desconsideradas, pois não há como comprovar que são dos últimos 30 dias.
+
+Notícias em outros idiomas também são desconsideradas, porque o Bing trata a preferência por português apenas como sugestão. A identificação usa as palavras mais comuns de cada idioma no título e no resumo e, na dúvida, mantém a notícia. O log informa quantas foram descartadas.
+
+O título do e-mail é `Pesquisa Reputacional Marcas SBB | Dezembro/2026`, com o mês que concentra os 30 dias pesquisados: a execução de 1º de janeiro sai com o mês de dezembro. O produto aparece no texto e no nome do anexo.
 
 Todas as referências de data e hora geradas pela aplicação são padronizadas no fuso horário de Brasília (`America/Sao_Paulo`, com `tzdata` instalado automaticamente no Windows).
 

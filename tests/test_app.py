@@ -1,6 +1,7 @@
 """Testes unitários do fluxo principal, configuração, relatórios e e-mail."""
 
 import smtplib
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,7 +17,7 @@ from pesquisa_reputacional.app import (
     read_responsibles,
 )
 from pesquisa_reputacional.config import Config, ConfigError, load_config
-from pesquisa_reputacional.email import send_report
+from pesquisa_reputacional.email import _reference_month, send_report
 from pesquisa_reputacional.model import NewsRecord
 from pesquisa_reputacional.reports import (
     NEWS_SHEET,
@@ -206,12 +207,41 @@ def test_send_report_uses_responsible_cc_and_signature(tmp_path: Path) -> None:
     assert message["Cc"] == "cc@example.com"
     body = message.get_body(preferencelist=("plain",)).get_content()
     assert "Equipe Reputacional" in body
+    assert "produto AFILIADOS" in body
     assert 'A aba "Notícias"' in body and 'A aba "Revisar"' in body
     assert smtp.send_message.call_args.kwargs["to_addrs"] == [
         "ana@example.com",
         "cc@example.com",
     ]
     assert [part.get_filename() for part in message.iter_attachments()] == ["relatorio.xlsx"]
+
+
+def test_send_report_subject_has_reference_month() -> None:
+    with (
+        patch("pesquisa_reputacional.email.smtplib.SMTP") as smtp_class,
+        patch("pesquisa_reputacional.email._reference_month", return_value="Março/2027"),
+    ):
+        smtp = smtp_class.return_value.__enter__.return_value
+        smtp.send_message.return_value = {}
+        send_report(None, "AFILIADOS", "Ana", "ana@example.com", _make_config())
+
+    message = smtp.send_message.call_args.args[0]
+    assert message["Subject"] == "Pesquisa Reputacional Marcas SBB | Março/2027"
+
+
+@pytest.mark.parametrize(
+    ("today", "expected"),
+    [
+        (date(2027, 1, 1), "Dezembro/2026"),
+        (date(2027, 3, 1), "Fevereiro/2027"),
+        (date(2027, 4, 1), "Março/2027"),
+        # Reexecução alguns dias depois continua no mês pesquisado.
+        (date(2027, 1, 5), "Dezembro/2026"),
+        (date(2026, 12, 23), "Dezembro/2026"),
+    ],
+)
+def test_reference_month_is_the_one_searched(today: date, expected: str) -> None:
+    assert _reference_month(today, days=30) == expected
 
 
 def test_send_report_omits_cc_and_signature_when_empty(tmp_path: Path) -> None:

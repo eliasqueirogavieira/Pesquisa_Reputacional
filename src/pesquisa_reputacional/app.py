@@ -330,6 +330,9 @@ def _run(config: Config, evaluator: RecordEvaluator) -> None:
     queries = make_queries(sorted(set().union(*product_brands.values())))
     with _create_client(config) as client:
         records = evaluator.evaluate(collect(queries, client))
+        LOGGER.info(
+            "%d notícia(s) em outros idiomas desconsiderada(s).", len(client.foreign_links)
+        )
 
     news_count = 0
     reports_saved = 0

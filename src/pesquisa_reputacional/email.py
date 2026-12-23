@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import logging
 import smtplib
+from datetime import date, datetime, timedelta
 from email.message import EmailMessage
 from pathlib import Path
 
-from .config import Config
+from .config import BRAZIL_TZ, Config
 from .reports import NEWS_SHEET, REVIEW_SHEET
 
 LOGGER = logging.getLogger(__name__)
 
 SMTP_TIMEOUT_SECONDS = 60
+MONTHS = (
+    "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+    "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
+)
 
 
 def _parse_addresses(raw: str | None) -> list[str]:
@@ -45,7 +50,18 @@ def _merge_recipients(*groups: list[str]) -> list[str]:
     return recipients
 
 
+def _reference_month(today: date, days: int) -> str:
+    """Retorna o mês que concentra a janela pesquisada, no formato `Dezembro/2026`.
+
+    A rotina roda no dia primeiro com notícias do mês anterior. Usar o meio da janela
+    mantém o mês correto também se ela for reexecutada alguns dias depois.
+    """
+    middle = today - timedelta(days=days // 2)
+    return f"{MONTHS[middle.month - 1]}/{middle.year}"
+
+
 def _build_body(
+    product: str,
     responsible_name: str,
     signature: str,
     *,
@@ -58,8 +74,8 @@ def _build_body(
     closing = f"Atenciosamente,\n{cleaned_signature}\n" if cleaned_signature else "Atenciosamente,\n"
     if has_report:
         content = (
-            f"Segue a apuração mensal de marcas sob responsabilidade de {responsible_name},\n"
-            f"referente ao período analisado.\n\n"
+            f"Segue a apuração mensal de marcas do produto {product},\n"
+            f"sob responsabilidade de {responsible_name}, referente ao período analisado.\n\n"
             f'A aba "{NEWS_SHEET}" traz os resultados que citam a marca no título ou no resumo.\n'
             f'A aba "{REVIEW_SHEET}" traz os demais, que podem não ter relação com a marca.\n\n'
             f"Solicitamos que avalie se alguma das notícias identificadas tem relevância para\n"
@@ -67,7 +83,8 @@ def _build_body(
         )
     else:
         content = (
-            f"Na apuração mensal de marcas sob responsabilidade de {responsible_name},\n"
+            f"Na apuração mensal de marcas do produto {product},\n"
+            f"sob responsabilidade de {responsible_name},\n"
             f"não foram encontradas notícias no período analisado. Por isso, esta mensagem\n"
             f"não tem planilha anexa.\n\n"
         )
@@ -102,13 +119,15 @@ def send_report(
     cc_addresses = _parse_addresses(config.email_cc)
 
     message = EmailMessage()
-    message["Subject"] = f"Apuração mensal de marcas - {product}"
+    month = _reference_month(datetime.now(BRAZIL_TZ).date(), config.days)
+    message["Subject"] = f"Pesquisa Reputacional Marcas SBB | {month}"
     message["From"] = config.email_sender
     message["To"] = ", ".join(to_addresses)
     if cc_addresses:
         message["Cc"] = ", ".join(cc_addresses)
     message.set_content(
         _build_body(
+            product,
             responsible_name,
             config.email_signature,
             has_report=report_path is not None,

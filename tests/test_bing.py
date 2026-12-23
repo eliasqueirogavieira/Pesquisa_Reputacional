@@ -247,6 +247,34 @@ class TestBingRssEngine:
         assert parse_rss_articles(xml_text, 10, reference, max_age_days=30) == []
         assert len(parse_rss_articles(xml_text, 10, reference)) == 2
 
+    def test_search_drops_foreign_articles_before_limit_and_counts_them(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        published = format_datetime(RECENT)
+        xml_text = _rss_feed(
+            f"""
+            <item>
+              <title>Una empresa es acusada de fraude en los supermercados</title>
+              <link>https://example.com/es</link>
+              <pubDate>{published}</pubDate>
+            </item>
+            <item>
+              <title>Empresa é acusada de fraude em supermercados</title>
+              <link>https://example.com/pt</link>
+              <pubDate>{published}</pubDate>
+            </item>
+            """
+        )
+        MockHttpClient.responses = [httpx.Response(200, text=xml_text)] * 2
+        monkeypatch.setattr(httpx, "Client", MockHttpClient)
+
+        with make_bing_client(days=30, limit=1) as client:
+            articles = client.search('"Marca" "fraude"')
+            client.search('"Marca" "acusada"')
+
+        assert [article.link for article in articles] == ["https://example.com/pt"]
+        assert client.foreign_links == {"https://example.com/es"}
+
     @pytest.mark.parametrize("proxy", [None, "http://proxy.example.com:80"])
     def test_client_uses_configured_proxy(
         self, monkeypatch: pytest.MonkeyPatch, proxy: str | None
