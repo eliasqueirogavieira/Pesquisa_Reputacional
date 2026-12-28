@@ -64,6 +64,13 @@ Copie `env/config.env.example` para `env/config.env` e ajuste os valores. Se ess
 | `EMAIL_SIGNATURE` | Não | Assinatura ao final do e-mail |
 | `NEWS_PROXY` | Não | Proxy para acessar o Bing; vazio significa conexão direta |
 
+Em produção, a plataforma acrescenta o prefixo `VDP_` ao nome das variáveis (ex.: `VDP_EMAIL_SENDER`). Todas as variáveis da tabela são aceitas com e sem o prefixo, tanto no ambiente quanto no arquivo. A ordem de prioridade é:
+
+1. Ambiente antes do arquivo.
+2. No mesmo lugar, o nome com `VDP_` antes do nome sem prefixo.
+
+Com as variáveis cadastradas no ambiente, o `env/config.env` é dispensável.
+
 O envio SMTP não usa autenticação nem TLS.
 
 As demais configurações ficam em `src/pesquisa_reputacional/config.py`, incluindo caminhos, limite de resultados, período, timeout, retries e atraso.

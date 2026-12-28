@@ -8,10 +8,18 @@ from pathlib import Path
 from typing import Any, Self
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, ValidationError, field_validator, model_validator
+from pydantic import AliasChoices, Field, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+# Em produção, a plataforma acrescenta este prefixo ao nome de todas as variáveis.
+PRODUCTION_PREFIX = "VDP_"
+
+
+def _variable(name: str) -> AliasChoices:
+    """Aceita a variável com e sem o prefixo de produção; com o prefixo tem prioridade."""
+    return AliasChoices(f"{PRODUCTION_PREFIX}{name}", name)
 
 
 def _resolve_brazil_tz() -> tzinfo:
@@ -30,10 +38,12 @@ class ConfigError(RuntimeError):
 
 
 class Config(BaseSettings):
-    """Configurações da aplicação; endpoints e remetente vêm de `env/config.env`."""
+    """Configurações da aplicação, lidas do ambiente ou de `env/config.env`."""
 
     model_config = SettingsConfigDict(
         frozen=True,
+        # Permite Config(email_enabled=False) mesmo com nomes próprios de variáveis.
+        populate_by_name=True,
         validate_default=True,
         env_file=None,
         env_file_encoding="utf-8",
@@ -62,17 +72,23 @@ class Config(BaseSettings):
     timeout_seconds: float = Field(default=20.0, gt=0)
     retries: int = Field(default=2, ge=0)
     # Proxy opcional para acessar o Bing. Vazio significa conexão direta.
-    news_proxy: str | None = Field(default=None, validation_alias="NEWS_PROXY")
+    news_proxy: str | None = Field(default=None, validation_alias=_variable("NEWS_PROXY"))
 
-    # Valores de e-mail devem ser fornecidos pelo arquivo de configuração quando
+    # Valores de e-mail devem ser fornecidos pelo ambiente ou pelo arquivo quando
     # EMAIL_ENABLED=true. Use EMAIL_ENABLED=false para gerar relatórios sem SMTP.
-    email_enabled: bool = True
-    email_sender: str | None = Field(default=None, validation_alias="EMAIL_SENDER")
-    email_cc: str = Field(default="", validation_alias="EMAIL_CC")
-    email_signature: str = Field(default="", validation_alias="EMAIL_SIGNATURE")
-    smtp_host: str | None = Field(default=None, validation_alias="SMTP_HOST")
+    email_enabled: bool = Field(
+        default=True, validation_alias=_variable("EMAIL_ENABLED")
+    )
+    email_sender: str | None = Field(
+        default=None, validation_alias=_variable("EMAIL_SENDER")
+    )
+    email_cc: str = Field(default="", validation_alias=_variable("EMAIL_CC"))
+    email_signature: str = Field(
+        default="", validation_alias=_variable("EMAIL_SIGNATURE")
+    )
+    smtp_host: str | None = Field(default=None, validation_alias=_variable("SMTP_HOST"))
     smtp_port: int | None = Field(
-        default=None, validation_alias="SMTP_PORT", ge=1, le=65535
+        default=None, validation_alias=_variable("SMTP_PORT"), ge=1, le=65535
     )
 
     @field_validator(
@@ -170,6 +186,10 @@ def _format_validation_error(exc: ValidationError, env_file: Path | None) -> str
         lines.append(f"- Variáveis com valor inválido: {'; '.join(invalid)}.")
 
     lines.append("Crie ou ajuste env/config.env usando env/config.env.example como modelo.")
+    lines.append(
+        f"Em produção, cadastre as variáveis com o prefixo {PRODUCTION_PREFIX} "
+        f"(ex.: {PRODUCTION_PREFIX}EMAIL_SENDER)."
+    )
     return "\n".join(lines)
 
 
